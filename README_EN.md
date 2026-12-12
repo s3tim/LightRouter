@@ -16,6 +16,18 @@ One endpoint. Multiple providers. Cost checks before every upstream request.
 
 ---
 
+> [!CAUTION]
+> ### DOWNLOAD ONLY FROM THIS REPOSITORY
+> Use source code and builds published in [s3tim/LightRouter](https://github.com/s3tim/LightRouter). Do not run EXE files or scripts sent by unknown accounts or hosted on third-party websites claiming to distribute LightRouter. Never share provider API keys, your client key or the administrator password.
+
+> [!IMPORTANT]
+> ### ZERO COST IS NOT A SUBSTITUTE FOR CHECKING BILLING
+> ZERO COST blocks models that LightRouter cannot identify as free and does not allow paid fallback. However, model prices and status come from provider metadata and may change or be incomplete. Check the provider's current terms and billing dashboard before use. LightRouter's local statistics are not an official invoice.
+
+> [!WARNING]
+> ### NETWORK SECURITY
+> LightRouter binds to `127.0.0.1` by default — do not expose its port to the public internet. Enabling LAN access without a VPN or properly configured reverse proxy may expose the API to other devices. Built-in TLS is not included. Windows SmartScreen may also warn about the unsigned EXE.
+
 ## What is LightRouter?
 
 LightRouter is a local AI API router for Windows 10/11. It sits between your AI client and model providers, selects eligible models using rules and metadata, enforces cost limits, and falls back to another candidate when an upstream request fails.
