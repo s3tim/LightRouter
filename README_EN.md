@@ -55,7 +55,6 @@ Instead of changing model IDs and endpoints in every application, point your cli
 .NET 8 SDK is required.
 
 ```powershell
-cd RouterAPI
 powershell -ExecutionPolicy Bypass -File .\scripts\publish.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
@@ -233,7 +232,6 @@ Methodology: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 Run the test suite:
 
 ```powershell
-cd RouterAPI
 dotnet test LightRouter.sln -c Release
 ```
 
@@ -244,21 +242,22 @@ The latest project report describes 68 passing tests and a manual OpenCode v2.3.
 ## Project Structure
 
 ```text
-RouterAPI/
-  src/LightRouter/
-    Api/              HTTP endpoints and OpenAI-compatible responses
-    Providers/        Provider transport and authentication
-    Models/           Model descriptors and registry
-    Routing/          Classifier, ranking and Cost Firewall
-    Configuration/    Config store, validation and DPAPI
-    Security/         Authentication and security headers
-    Background/       Watchers, statistics and catalog refresh
-    Hosting/           Windows tray and startup
-    wwwroot/           Local control panel
-  tests/LightRouter.Tests/
-  samples/
-  scripts/
-  dist/LightRouter-win-x64/
+
+src/LightRouter/
+  Api/              HTTP endpoints and OpenAI-compatible responses
+  Background/       Watchers, statistics and catalog refresh
+  Configuration/   Config store, validation and DPAPI
+  Hosting/          Windows tray and startup
+  Logging/          Application logging
+  Models/           Model descriptors and registry
+  Providers/        Provider transport and authentication
+  Routing/          Classifier, ranking and Cost Firewall
+  Security/         Authentication and security headers
+  wwwroot/          Local control panel
+tests/LightRouter.Tests/
+samples/
+scripts/
+dist/LightRouter-win-x64/
 docs/
 ```
 
@@ -278,7 +277,7 @@ docs/
 | [OpenCode](docs/OPENCODE.md) | OpenCode setup and configuration |
 | [Measurements](docs/MEASUREMENTS.md) | Performance methodology and results |
 | [Report](docs/REPORT.md) | Implemented features, tests and limitations |
-| [Sample config](RouterAPI/samples/config.sample.json) | Example configuration |
+| [Sample config](samples/config.sample.json) | Example configuration |
 
 ---
 
