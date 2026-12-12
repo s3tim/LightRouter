@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>LightRouter</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <div class="login-card">
+      <div class="logo">◑ LightRouter</div>
+      <p class="muted">Пароль администратора</p>
+      <input id="login-token" type="password" placeholder=" только если включён" autocomplete="off">
+      <div id="login-error" class="err"></div>
+      <button id="login-btn" class="primary wide">Войти</button>
+    </div>
+  </div>
+
+  <div id="app" class="app hidden">
+    <header class="topbar">
+      <div class="logo">◑ LightRouter</div>
+      <div class="top-status" id="top-status"></div>
+      <div class="top-actions">
+        <button id="theme-btn" class="btn ghost" title="Светлая / тёмная тема">🌙 Тёмная</button>
+        <button id="api-btn" class="btn ghost" title="Ключи LightRouter API для клиентов">API</button>
+        <button id="connect-btn" class="btn ghost">Подключить</button>
+        <button id="save-btn" class="btn primary">Сохранить</button>
+        <button id="shutdown-btn" class="btn danger" title="Полностью выключить LightRouter (процесс и API)">⏻ Выключить</button>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section id="stats" class="stats"></section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Цепочка моделей</h2>
+            <p class="muted">Отметьте модели в нужном порядке (стрелками ↑↓). Запрос сначала идёт по первой модели на всех аккаунтах, где она есть, потом по второй и т.д. Аккаунты переключать не нужно. Клик по чипу аккаунта закрепляет эту позицию только за выбранными аккаунтами (повторный клик последнего — снова все аккаунты). Пока цепочка непуста, в списке моделей для клиентов (/v1/models) видны только модели цепочки.</p>
+          </div>
+          <a href="#" data-action="chain-clear" class="link">очистить цепочку</a>
+        </div>
+        <div id="chain-summary" class="chain-summary muted">Цепочка пуста — работает обычный выбор по чекбоксам ниже.</div>
+        <div class="field"><input id="chain-filter" type="search" placeholder="Поиск модели в цепочке…"></div>
+        <div id="chain-list" class="chain-list"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Модели</h2>
+            <p class="muted">Модели по аккаунтам: отметьте, через какие разрешён трафик. Если цепочка выше непуста — она главнее, и авто идёт строго по ней.</p>
+          </div>
+          <div class="head-actions">
+            <a href="#" data-action="enable-free" class="link">только бесплатные</a>
+            <a href="#" data-action="probe-all" class="link">проверить все</a>
+          </div>
+        </div>
+        <div id="models"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Подключения</h2>
+            <p class="muted">Ключи хранятся в Windows DPAPI и никогда не попадают в конфиг. Один провайдер можно подключить несколько раз — например, два аккаунта OpenCode (<code>opencode</code> и <code>opencode-2</code>): у каждого свой ключ, включение и чекбоксы моделей.</p>
+          </div>
+          <a href="#" data-action="refresh-models" class="link">обновить каталоги</a>
+        </div>
+        <div id="connections"></div>
+      </section>
+
+      <p class="footnote" id="vpn-note"></p>
+      <p class="footnote">Локальный OpenAI-совместимый API · http://127.0.0.1:18787/v1 · OpenCode: <code>lightrouter/auto</code></p>
+    </main>
+  </div>
+
+  <div id="shutdown-screen" class="login hidden">
+    <div class="login-card">
+      <div class="logo">◑ LightRouter</div>
+      <p class="muted">LightRouter выключен.</p>
+      <p class="muted">Чтобы запустить снова, откройте ярлык <b>LightRouter</b> на рабочем столе.</p>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toasts" class="toasts"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

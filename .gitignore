@@ -1,0 +1,19 @@
+bin/
+obj/
+*.user
+*.suo
+.vs/
+dist/LightRouter-win-x64-fdd/
+*.pdb
+
+# Secrets and local runtime state — never commit these.
+# Working copies live in %LOCALAPPDATA%\LightRouter, outside the repo.
+config.json
+config.backup.json
+secrets.bin
+stats.json
+models.cache.json
+*.log
+*.bak
+.env
+.env.*

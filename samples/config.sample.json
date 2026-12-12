@@ -1,0 +1,204 @@
+{
+  "version": 2,
+  "server": {
+    "host": "127.0.0.1",
+    "port": 18787,
+    "allowLan": false,
+    "requireClientKey": true,
+    "clientKeySha256": "",
+    "adminPasswordHash": "",
+    "maxRequestBytes": 4194304,
+    "maxConcurrentRequests": 12,
+    "shutdownTimeoutSeconds": 5
+  },
+  "mode": "zero_cost",
+  "activeProfile": "coding-free",
+  "profiles": [
+    {
+      "id": "coding-free",
+      "name": "Coding Free",
+      "description": "Only OpenRouter models that the provider publishes as free.",
+      "mode": "zero_cost",
+      "allowPaid": false,
+      "allowUnknownCost": false,
+      "allowed": [
+        { "connection": "openrouter", "model": "meta-llama/llama-3.1-8b-instruct:free" },
+        { "connection": "openrouter", "model": "qwen/qwen-2.5-coder-32b-instruct:free" },
+        { "connection": "openrouter", "model": "deepseek/deepseek-r1:free" },
+        { "connection": "openrouter", "model": "google/gemini-2.0-flash-exp:free" }
+      ],
+      "deniedConnections": ["openai", "google", "deepseek"],
+      "manualModels": []
+    },
+    {
+      "id": "balanced",
+      "name": "Balanced",
+      "description": "Free first; paid models are allowed only inside the monthly budget.",
+      "mode": "balanced",
+      "allowPaid": true,
+      "allowUnknownCost": true,
+      "maxCostPerRequestUsd": 0.05,
+      "monthlyBudgetUsd": 5,
+      "allowed": [
+        { "connection": "openrouter", "model": "*" },
+        { "connection": "google", "model": "gemini-2.0-flash" },
+        { "connection": "openai", "model": "gpt-4o-mini" },
+        { "connection": "deepseek", "model": "deepseek-chat" }
+      ],
+      "deniedConnections": [],
+      "manualModels": []
+    },
+    {
+      "id": "manual-quality",
+      "name": "Manual Quality",
+      "description": "Pinned models only. Nothing else can be selected.",
+      "mode": "manual",
+      "allowPaid": true,
+      "allowUnknownCost": true,
+      "allowed": [
+        { "connection": "openrouter", "model": "qwen/qwen-2.5-coder-32b-instruct:free" },
+        { "connection": "deepseek", "model": "deepseek-chat" }
+      ],
+      "deniedConnections": [],
+      "manualModels": [
+        "openrouter::qwen/qwen-2.5-coder-32b-instruct:free",
+        "deepseek::deepseek-chat"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "chatPath": "/chat/completions",
+      "modelsPath": "/models",
+      "authType": "bearer",
+      "headers": {
+        "HTTP-Referer": "http://localhost",
+        "X-Title": "LightRouter"
+      },
+      "allowedModels": [
+        "meta-llama/llama-3.1-8b-instruct:free",
+        "qwen/qwen-2.5-coder-32b-instruct:free",
+        "deepseek/deepseek-r1:free",
+        "google/gemini-2.0-flash-exp:free"
+      ],
+      "allowDiscoveredModels": true,
+      "enabled": true,
+      "priority": 200,
+      "limits": {
+        "requestsPerMinute": 20,
+        "requestsPerDay": 500,
+        "maxConcurrentRequests": 4,
+        "cooldownSeconds": 60
+      },
+      "notes": "Free models are identified by the provider catalog (pricing = 0 or the :free suffix)."
+    },
+    {
+      "id": "google",
+      "name": "Google AI",
+      "provider": "google",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "chatPath": "/chat/completions",
+      "modelsPath": "https://generativelanguage.googleapis.com/v1beta/models",
+      "authType": "header",
+      "authHeaderName": "x-goog-api-key",
+      "allowedModels": ["gemini-2.0-flash", "gemini-1.5-flash"],
+      "allowDiscoveredModels": false,
+      "enabled": false,
+      "priority": 150,
+      "limits": { "cooldownSeconds": 60 },
+      "notes": "Uses Google's OpenAI-compatible endpoint. Declare pricing/free status yourself if your account has a free tier."
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "provider": "openai",
+      "baseUrl": "https://api.openai.com/v1",
+      "chatPath": "/chat/completions",
+      "modelsPath": "/models",
+      "authType": "bearer",
+      "allowedModels": ["gpt-4o-mini", "gpt-4o"],
+      "allowDiscoveredModels": false,
+      "enabled": false,
+      "priority": 120,
+      "limits": { "cooldownSeconds": 60 },
+      "notes": "Paid. Set cost overrides before enabling in paid profiles."
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "provider": "deepseek",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "chatPath": "/chat/completions",
+      "modelsPath": "/models",
+      "authType": "bearer",
+      "allowedModels": ["deepseek-chat", "deepseek-reasoner"],
+      "allowDiscoveredModels": false,
+      "enabled": false,
+      "priority": 110,
+      "limits": { "cooldownSeconds": 60 },
+      "notes": "Paid. Set cost overrides before enabling in paid profiles."
+    }
+  ],
+  "weights": {
+    "free": 60,
+    "task": 15,
+    "quota": 10,
+    "reliability": 8,
+    "speed": 4,
+    "priority": 6,
+    "cost": 25
+  },
+  "routing": {
+    "maxAttempts": 3,
+    "requestTimeoutSeconds": 180,
+    "streamIdleTimeoutSeconds": 120,
+    "connectTimeoutSeconds": 20,
+    "defaultCooldownSeconds": 60,
+    "serverErrorCooldownSeconds": 20,
+    "authCooldownSeconds": 300,
+    "maxCooldownSeconds": 900,
+    "assumeToolsWhenUnknown": true,
+    "assumeVisionWhenUnknown": false,
+    "defaultMaxOutputTokens": 1024,
+    "catalogRefreshHours": 6
+  },
+  "budget": {
+    "monthlyLimitUsd": 5,
+    "enforce": true
+  },
+  "enabledModels": [],
+  "modelOverrides": [
+    {
+      "connection": "google",
+      "model": "gemini-2.0-flash",
+      "tools": true,
+      "vision": true,
+      "jsonMode": true,
+      "tags": ["general", "vision", "fast"]
+    },
+    {
+      "connection": "openrouter",
+      "model": "qwen/qwen-2.5-coder-32b-instruct:free",
+      "priority": 300,
+      "tags": ["coding", "reasoning"]
+    },
+    {
+      "connection": "openrouter",
+      "model": "google/gemini-2.0-flash-exp:free",
+      "vision": true,
+      "tags": ["general", "vision", "fast"]
+    },
+    {
+      "connection": "deepseek",
+      "model": "deepseek-chat",
+      "costInputPerMillion": 0.27,
+      "costOutputPerMillion": 1.1,
+      "tools": true,
+      "tags": ["general", "coding"]
+    }
+  ]
+}
