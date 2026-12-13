@@ -178,7 +178,7 @@ public class ApiTests
     }
 
     [Fact]
-    public async Task TerminalProviderErrorIsRelayedWithoutFallback()
+    public async Task TerminalProviderErrorIsTranslatedWithoutFallback()
     {
         var config = FreeConfig();
         var transport = new FakeTransport(call => call.ModelId == "m1"
@@ -190,8 +190,29 @@ public class ApiTests
         var json = await TestHost.ReadJsonAsync(response);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("bad temperature", json["error"]!["message"]!.GetValue<string>());
+        Assert.Equal("bad_request", json["error"]!["code"]!.GetValue<string>());
+        Assert.DoesNotContain("bad temperature", json["error"]!["message"]!.GetValue<string>());
         Assert.Single(transport.Calls);
+    }
+
+    [Fact]
+    public async Task ProbeAll_VisitsEveryRequestedRouteAndRejectsInvalidSuccess()
+    {
+        var config = FreeConfig();
+        var transport = new FakeTransport(call => call.ModelId == "m1"
+            ? Mock.Json("{\"error\":\"not a completion\"}") : Mock.Completion(call.ModelId));
+        await using var host = await TestHost.StartAsync(config, transport);
+
+        var response = await host.AdminAsync(HttpMethod.Post, "admin/models/probe-all",
+            new { keys = new[] { "a::m1", "b::m2" } });
+        var json = await TestHost.ReadJsonAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, json["total"]!.GetValue<int>());
+        Assert.Equal(1, json["okCount"]!.GetValue<int>());
+        Assert.Equal("invalid_response", json["results"]![0]!["code"]!.GetValue<string>());
+        Assert.True(json["results"]![1]!["ok"]!.GetValue<bool>());
+        Assert.Equal(2, transport.CallCount);
     }
 
     [Fact]

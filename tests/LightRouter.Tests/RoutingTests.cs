@@ -404,4 +404,22 @@ public class RoutingTests
         Assert.Equal(("acc2", "shared"), (transport.Calls[0].Connection.Id, transport.Calls[0].ModelId));
         Assert.Equal(("acc1", "second"), (transport.Calls[1].Connection.Id, transport.Calls[1].ModelId));
     }
+
+    [Fact]
+    public async Task FallbackChain_VisitsEveryAccountEvenBeyondOneHundredCandidates()
+    {
+        var connections = Enumerable.Range(0, 101).Select(i => B.Conn($"account{i}", "shared")).ToArray();
+        var config = B.Config(Modes.ZeroCost, connections).MaxAttempts(1);
+        config.FallbackChain = new List<string> { "shared" };
+        foreach (var conn in connections) config.Model(conn.Id, "shared", free: true);
+
+        var transport = new FakeTransport(call => call.Connection.Id == "account99"
+            ? Mock.Completion(call.ModelId) : Mock.Error(429, "rate limited"));
+        await using var host = await TestHost.StartAsync(config, transport);
+
+        var response = await host.ChatAsync(Request());
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertModel(response, "account99/shared");
+        Assert.Equal(101, transport.CallCount);
+    }
 }

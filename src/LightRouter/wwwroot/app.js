@@ -681,12 +681,15 @@ document.addEventListener('click', async e => {
       cfg.fallbackChain = cfg.fallbackChain || [];
       const block = chainBlockRange(cfg.fallbackChain, id);
       if (block) {
+        const neighbor = t.dataset.chainUp
+          ? chainBlockRange(cfg.fallbackChain, bareIdFromEntry(cfg.fallbackChain[block.start - 1] || ''))
+          : chainBlockRange(cfg.fallbackChain, bareIdFromEntry(cfg.fallbackChain[block.end] || ''));
         const moved = cfg.fallbackChain.splice(block.start, block.end - block.start);
-        if (t.dataset.chainUp && block.start > 0) {
-          cfg.fallbackChain.splice(block.start - 1, 0, ...moved);
+        if (t.dataset.chainUp && neighbor) {
+          cfg.fallbackChain.splice(neighbor.start, 0, ...moved);
           state.config = cfg; await save();
-        } else if (t.dataset.chainDown && block.end < cfg.fallbackChain.length + moved.length) {
-          cfg.fallbackChain.splice(block.start + 1, 0, ...moved);
+        } else if (t.dataset.chainDown && neighbor) {
+          cfg.fallbackChain.splice(neighbor.end - moved.length, 0, ...moved);
           state.config = cfg; await save();
         }
       }
@@ -716,8 +719,8 @@ document.addEventListener('click', async e => {
         p.allowed = (p.allowed || []).filter(g => g.connection !== t.dataset.remove);
         p.manualModels = (p.manualModels || []).filter(x => !x.startsWith(t.dataset.remove + '::'));
       });
-      try { await api(`/admin/connections/${encodeURIComponent(t.dataset.remove)}/secret`, { method: 'DELETE' }); } catch {}
       await saveWithConfig(cfg);
+      try { await api(`/admin/connections/${encodeURIComponent(t.dataset.remove)}/secret`, { method: 'DELETE' }); } catch (err) { errorToast(err); }
     } else if (t.dataset.action === 'chain-clear') {
       const cfg = clone(state.config);
       cfg.fallbackChain = [];

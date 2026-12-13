@@ -57,7 +57,7 @@ public sealed class ChatDispatcher
         // In chain mode the user configured the exact walk order (model 1 on all
         // accounts, then model 2, ...), so MaxAttempts must not truncate it.
         var candidates = plan.ChainActive
-            ? plan.Candidates.Take(100).ToArray()
+            ? plan.Candidates.ToArray()
             : plan.Candidates.Take(config.Routing.MaxAttempts).ToArray();
 
         for (int i = 0; i < candidates.Length; i++)
@@ -224,6 +224,10 @@ public sealed class ChatDispatcher
                 "upstream returned an empty response body", null, connectionLevel: false);
         }
 
+        if (!IsChatCompletion(bytes))
+            return Failed(candidate, conn, config, sw,
+                "upstream returned an invalid chat completion", null, connectionLevel: false);
+
         var (tokensIn, tokensOut, hasUsage) = ParseUsage(bytes);
         var cost = hasUsage
             ? candidate.Model.EstimateCost((int)Math.Min(int.MaxValue, tokensIn), (int)Math.Min(int.MaxValue, tokensOut))
@@ -352,7 +356,7 @@ public sealed class ChatDispatcher
 
             var mapped = status is >= 400 and < 500 ? status : 502;
             var info = OpenAiErrors.Classify(status, message);
-            await OpenAiErrors.WriteAsync(ctx, mapped, $"{info.Label}: {message}", OpenAiErrors.TypeForStatus(mapped),
+            await OpenAiErrors.WriteAsync(ctx, mapped, OpenAiErrors.RouterText(info), OpenAiErrors.TypeForStatus(mapped),
                 info.Code);
             return new AttemptOutcome(false, false, reason, status);
         }
@@ -485,6 +489,22 @@ public sealed class ChatDispatcher
         }
         catch { /* usage is optional */ }
         return (0, 0, false);
+    }
+
+    internal static bool IsChatCompletion(byte[] body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            return root.ValueKind == JsonValueKind.Object &&
+                   root.TryGetProperty("choices", out var choices) &&
+                   choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0 &&
+                   choices[0].ValueKind == JsonValueKind.Object &&
+                   choices[0].TryGetProperty("message", out var message) &&
+                   message.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException) { return false; }
     }
 
     private static async Task<string> ReadErrorBodyAsync(HttpResponseMessage response, CancellationToken ct)

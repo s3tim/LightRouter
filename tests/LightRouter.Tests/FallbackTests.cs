@@ -96,6 +96,33 @@ public class FallbackTests
     }
 
     [Fact]
+    public async Task InvalidSuccessBody_TriggersFallback()
+    {
+        var transport = new FakeTransport(call => call.ModelId == "m1"
+            ? Mock.Json("{\"error\":\"provider failed\"}") : Mock.Completion(call.ModelId));
+        await using var host = await TestHost.StartAsync(TwoFreeModels(), transport);
+
+        var response = await host.ChatAsync(Request());
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("b/m2", response.Headers.GetValues("x-lightrouter-model").Single());
+        Assert.Equal(2, transport.CallCount);
+    }
+
+    [Fact]
+    public async Task TerminalProviderError_DoesNotExposeProviderMessage()
+    {
+        var transport = new FakeTransport(_ => Mock.Error(400, "secret-account-identifier sk-1234567890123456"));
+        await using var host = await TestHost.StartAsync(TwoFreeModels(), transport);
+
+        var response = await host.ChatAsync(Request());
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.DoesNotContain("secret-account-identifier", body);
+        Assert.DoesNotContain("sk-1234567890123456", body);
+        Assert.Single(transport.Calls);
+    }
+
+    [Fact]
     public async Task Fallback_IsBoundedByMaxAttempts()
     {
         var config = B.Config(Modes.ZeroCost,

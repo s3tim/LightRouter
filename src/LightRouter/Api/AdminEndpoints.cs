@@ -242,6 +242,10 @@ public static class AdminEndpoints
             var status = (int)response.StatusCode;
             if (response.IsSuccessStatusCode)
             {
+                var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+                if (!ChatDispatcher.IsChatCompletion(bytes))
+                    return Fail("invalid_response", "Некорректный ответ", "red",
+                        "Провайдер не вернул ответ Chat Completions.", "Invalid chat completion response.", status);
                 var ok = OpenAiErrors.Ok();
                 return new ProbeResult(model.Key, true, status, null, ok.Code, ok.Label, ok.Tone, ok.Hint, sw.ElapsedMilliseconds);
             }
@@ -249,7 +253,7 @@ public static class AdminEndpoints
             var text = await response.Content.ReadAsStringAsync(timeout.Token);
             var message = OpenAiErrors.ExtractProviderMessage(text, status);
             var info = OpenAiErrors.Classify(status, message);
-            return new ProbeResult(model.Key, false, status, message, info.Code, info.Label, info.Tone, info.Hint, sw.ElapsedMilliseconds);
+            return new ProbeResult(model.Key, false, status, OpenAiErrors.RouterText(info), info.Code, info.Label, info.Tone, info.Hint, sw.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
