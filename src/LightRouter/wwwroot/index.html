@@ -11,7 +11,7 @@
 <body>
   <div id="login" class="login hidden">
     <div class="login-card">
-      <div class="logo">◑ LightRouter</div>
+      <div class="logo"><span class="brand-mark">L</span> LightRouter</div>
       <p class="muted">Пароль администратора</p>
       <input id="login-token" type="password" placeholder=" только если включён" autocomplete="off">
       <div id="login-error" class="err"></div>
@@ -21,63 +21,72 @@
 
   <div id="app" class="app hidden">
     <header class="topbar">
-      <div class="logo">◑ LightRouter</div>
+      <div class="logo"><span class="brand-mark">L</span> LightRouter</div>
       <div class="top-status" id="top-status"></div>
       <div class="top-actions">
-        <button id="theme-btn" class="btn ghost" title="Светлая / тёмная тема">🌙 Тёмная</button>
-        <button id="api-btn" class="btn ghost" title="Ключи LightRouter API для клиентов">API</button>
-        <button id="connect-btn" class="btn ghost">Подключить</button>
-        <button id="save-btn" class="btn primary">Сохранить</button>
-        <button id="shutdown-btn" class="btn danger" title="Полностью выключить LightRouter (процесс и API)">⏻ Выключить</button>
+        <button id="theme-btn" class="btn ghost icon-btn" title="Сменить тему" aria-label="Сменить тему"></button>
+        <button id="api-btn" class="btn ghost" title="Ключи LightRouter API для клиентов">API-ключи</button>
+        <button id="connect-btn" class="btn primary">+ Подключить</button>
+        <button id="shutdown-btn" class="btn ghost icon-btn" title="Выключить LightRouter" aria-label="Выключить LightRouter">⏻</button>
       </div>
     </header>
 
     <main class="wrap">
+      <div class="page-head">
+        <div><p class="eyebrow">УПРАВЛЕНИЕ МАРШРУТАМИ</p><h1>Рабочая панель</h1></div>
+        <div class="endpoint"><span class="status-dot"></span><span>Локальный API</span><code>127.0.0.1:18787</code></div>
+      </div>
       <section id="stats" class="stats"></section>
+      <nav class="tabs" aria-label="Разделы панели">
+        <button class="tab active" data-view="routes" aria-current="page">Маршруты</button>
+        <button class="tab" data-view="models">Модели</button>
+        <button class="tab" data-view="connections">Подключения</button>
+      </nav>
 
-      <section class="card">
+      <section class="card view" data-panel="routes">
         <div class="card-head">
           <div>
             <h2>Цепочка моделей</h2>
           </div>
-          <a href="#" data-action="chain-clear" class="link">очистить цепочку</a>
+          <button data-action="chain-clear" class="btn ghost small">Очистить</button>
         </div>
         <div id="chain-summary" class="chain-summary muted">Цепочка пуста — работает обычный выбор по чекбоксам ниже.</div>
         <div class="field"><input id="chain-filter" type="search" placeholder="Поиск модели в цепочке…"></div>
         <div id="chain-list" class="chain-list"></div>
       </section>
 
-      <section class="card">
+      <section class="card view hidden" data-panel="models">
         <div class="card-head">
           <div>
             <h2>Модели</h2>
           </div>
           <div class="head-actions">
-            <a href="#" data-action="enable-free" class="link">только бесплатные</a>
-            <a href="#" data-action="probe-all" class="link">проверить все</a>
+            <button data-action="enable-free" class="btn ghost small">Только бесплатные</button>
+            <button data-action="probe-all" class="btn ghost small">Проверить выбранные</button>
           </div>
         </div>
+        <div class="catalog-tools"><input id="model-filter" type="search" placeholder="Найти модель или подключение" aria-label="Поиск моделей"><span id="model-count" class="muted"></span></div>
         <div id="models"></div>
+        <button id="model-more" class="btn ghost more hidden">Показать ещё</button>
       </section>
 
-      <section class="card">
+      <section class="card view hidden" data-panel="connections">
         <div class="card-head">
           <div>
             <h2>Подключения</h2>
           </div>
-          <a href="#" data-action="refresh-models" class="link">обновить каталоги</a>
+          <button data-action="refresh-models" class="btn ghost small">Обновить каталоги</button>
         </div>
         <div id="connections"></div>
       </section>
 
       <p class="footnote" id="vpn-note"></p>
-      <p class="footnote">Локальный OpenAI-совместимый API · http://127.0.0.1:18787/v1 · OpenCode: <code>lightrouter/auto</code></p>
     </main>
   </div>
 
   <div id="shutdown-screen" class="login hidden">
     <div class="login-card">
-      <div class="logo">◑ LightRouter</div>
+      <div class="logo"><span class="brand-mark">L</span> LightRouter</div>
       <p class="muted">LightRouter выключен.</p>
       <p class="muted">Чтобы запустить снова, откройте ярлык <b>LightRouter</b> на рабочем столе.</p>
     </div>

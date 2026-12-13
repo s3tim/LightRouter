@@ -21,6 +21,8 @@ const PRESETS = [
 
 const state = { config: null, stats: null, models: null, meta: null, probes: {}, admin: localStorage.getItem('lr_admin') || '' };
 let chainFilter = '';
+let modelFilter = '';
+let modelLimit = 80;
 const $ = id => document.getElementById(id);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -177,7 +179,11 @@ function distinctModels() {
     if (g.free !== 'free' && m.free === 'free') g.free = 'free';
     else if (g.free === 'paid' && m.free === 'unknown') g.free = 'unknown';
   }
-  return Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
+  return Array.from(byId.values()).sort((a, b) => {
+    const ap = chainPosForBareId(a.id), bp = chainPosForBareId(b.id);
+    if (ap >= 0 || bp >= 0) return (ap < 0 ? Infinity : ap) - (bp < 0 ? Infinity : bp);
+    return a.id.localeCompare(b.id);
+  });
 }
 
 function recalcMode() {
@@ -210,11 +216,13 @@ function renderChain() {
         parts.push(`${parts.length + 1}. ${bare}${conns.length ? ` [${conns.join(', ')}]` : ''}`);
         i = j;
       }
-      summary.textContent = `Сейчас: ${parts.join('  →  ')} — сначала эта позиция по аккаунтам, затем следующая. Клик по чипу аккаунта закрепляет позицию за выбранными аккаунтами.`;
+      summary.textContent = `Порядок: ${parts.join('  →  ')}`;
     }
   }
   const q = chainFilter.trim().toLowerCase();
-  const groups = distinctModels().filter(g => !q || g.id.toLowerCase().includes(q) || g.conns.some(c => c.toLowerCase().includes(q)));
+  const groups = distinctModels().filter(g => q
+    ? g.id.toLowerCase().includes(q) || g.conns.some(c => c.toLowerCase().includes(q))
+    : chainBlockRange(entries, g.id) !== null).slice(0, 80);
   listEl.innerHTML = groups.length ? groups.map(g => {
     const block = chainBlockRange(entries, g.id);
     const inChain = block !== null;
@@ -251,7 +259,7 @@ function renderChain() {
       ${inChain ? `<button class="arrow-btn" data-chain-up="${esc(g.id)}" ${block.start === 0 ? 'disabled' : ''} title="Раньше в цепочке">↑</button>
       <button class="arrow-btn" data-chain-down="${esc(g.id)}" ${block.end >= entries.length ? 'disabled' : ''} title="Позже в цепочке">↓</button>` : ''}
     </div>`;
-  }).join('') : '<p class="muted">Ничего не нашлось.</p>';
+  }).join('') : `<p class="muted">${q ? 'Ничего не нашлось.' : 'Цепочка пуста. Найдите модель через поиск, чтобы добавить её.'}</p>`;
 }
 
 function renderStats() {
@@ -279,11 +287,15 @@ function probeTag(key) {
 }
 
 function renderModels() {
-  const models = (state.models && state.models.models) || [];
+  const q = modelFilter.trim().toLowerCase();
+  const allModels = ((state.models && state.models.models) || []).filter(m =>
+    !q || String(m.model).toLowerCase().includes(q) || String(m.connection).toLowerCase().includes(q));
+  const models = allModels.slice(0, modelLimit);
+  $('model-count').textContent = `${models.length} из ${allModels.length}`;
+  $('model-more').classList.toggle('hidden', models.length >= allModels.length);
   const conns = state.config.connections;
-  const parts = conns.map(c => {
+  const parts = conns.filter(c => models.some(m => m.connection === c.id)).map(c => {
     const list = models.filter(m => m.connection === c.id);
-    if (!list.length) return `<div class="conn-group"><div class="conn-title"><strong>${esc(c.name)}</strong><span class="muted">нет моделей</span></div></div>`;
     const all = list.some(m => (state.config.enabledModels || []).some(x => x.toLowerCase() === c.id + '::*'));
     return `<div class="conn-group ${c.enabled === false ? 'dimmed' : ''}">
       <div class="conn-title">
@@ -302,7 +314,7 @@ function renderModels() {
       </div>`).join('')}
     </div>`;
   }).join('');
-  $('models').innerHTML = parts || '<p class="muted">Нет подключений — нажмите «Подключить».</p>';
+  $('models').innerHTML = parts || '<p class="muted">Модели не найдены.</p>';
 }
 
 function renderConnections() {
@@ -751,9 +763,18 @@ $('login-btn').onclick = async () => {
   catch (e) { state.admin = ''; localStorage.removeItem('lr_admin'); showLogin('Неверный пароль'); }
 };
 $('login-token').onkeydown = e => { if (e.key === 'Enter') $('login-btn').click(); };
-$('save-btn').onclick = async () => { try { await save(); } catch (e) { errorToast(e); } };
 $('connect-btn').onclick = openConnect;
 $('api-btn').onclick = openApiKeys;
+document.querySelectorAll('[data-view]').forEach(tab => tab.onclick = () => {
+  document.querySelectorAll('[data-view]').forEach(button => {
+    const active = button === tab;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('[data-panel]').forEach(panel =>
+    panel.classList.toggle('hidden', panel.dataset.panel !== tab.dataset.view));
+});
 $('shutdown-btn').onclick = async () => {
   if (!window.confirm('Выключить LightRouter полностью?\nAPI и панель остановятся, процесс закроется.')) return;
   const btn = $('shutdown-btn');
@@ -781,7 +802,7 @@ function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('lr_theme', t); } catch {}
   const btn = $('theme-btn');
-  if (btn) btn.textContent = t === 'dark' ? '☀️ Светлая' : '🌙 Тёмная';
+  if (btn) { btn.textContent = t === 'dark' ? '☀' : '☾'; btn.title = t === 'dark' ? 'Светлая тема' : 'Тёмная тема'; }
 }
 $('theme-btn').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 const savedTheme = (() => { try { return localStorage.getItem('lr_theme'); } catch { return null; } })();
@@ -791,6 +812,9 @@ applyTheme(initialTheme === 'dark' ? 'dark' : 'light');
 
 const chainFilterInput = $('chain-filter');
 if (chainFilterInput) chainFilterInput.oninput = () => { chainFilter = chainFilterInput.value || ''; renderChain(); };
+const modelFilterInput = $('model-filter');
+modelFilterInput.oninput = () => { modelFilter = modelFilterInput.value || ''; modelLimit = 80; renderModels(); };
+$('model-more').onclick = () => { modelLimit += 80; renderModels(); };
 
 (async function boot() {
   try { await loadAll(); $('app').classList.remove('hidden'); render(); }
