@@ -1,8 +1,10 @@
 'use strict';
 
 const PRESETS = [
+  { id: 'openminds', name: 'OpenMinds', baseUrl: 'https://openminds.one/v1', authType: 'bearer', discover: true, wireApi: 'responses', chatPath: '/responses', free: true, models: ['gpt-6-astra', 'gpt-6.1-sol'] },
   { id: 'openai', name: 'OpenAI / ChatGPT', baseUrl: 'https://api.openai.com/v1', authType: 'bearer', discover: true, models: ['gpt-4o-mini', 'gpt-4o'] },
-  { id: 'claude', name: 'Claude', baseUrl: 'https://api.anthropic.com/v1', authType: 'bearer', discover: false, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-4-6'] },
+  { id: 'claude', name: 'Claude', baseUrl: 'https://api.anthropic.com/v1', authType: 'header', authHeaderName: 'x-api-key', discover: false, wireApi: 'anthropic', chatPath: '/messages', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-4-6'] },
+  { id: 'xingchi-claude', name: 'Xingchi Claude', baseUrl: 'https://api.xingchiapi.com/v1', authType: 'header', authHeaderName: 'x-api-key', discover: true, wireApi: 'anthropic', chatPath: '/messages', systemPrefix: "You are Claude Code, Anthropic's official CLI for Claude.", headers: { 'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20,fine-grained-tool-streaming-2025-05-14,interleaved-thinking-2025-05-14', 'x-app': 'cli', 'app': 'cli', 'User-Agent': 'claude-cli/2.1.248 (external, cli)' }, models: ['claude-fable-5-2', 'claude-mythos-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5'] },
   { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', authType: 'bearer', discover: true, models: ['deepseek-chat', 'deepseek-reasoner'] },
   { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', authType: 'bearer', discover: true, models: ['meta-llama/llama-3.1-8b-instruct:free', 'qwen/qwen-2.5-coder-32b-instruct:free'] },
   { id: 'opencode', name: 'OpenCode Console', baseUrl: 'https://opencode.ai/inference/openai/v1', authType: 'bearer', discover: true, modelsPath: 'https://opencode.ai/inference/v1/models', models: ['deepseek-v4.1-flash-free', 'nemotron-3.5-super-vl-free'] },
@@ -109,6 +111,12 @@ function chainEntries() {
   return (state.config && state.config.fallbackChain) || [];
 }
 
+function connEnabledMap() {
+  const map = {};
+  ((state.config && state.config.connections) || []).forEach(c => { map[String(c.id).toLowerCase()] = c.enabled !== false; });
+  return map;
+}
+
 // Голый ID модели может сам начинаться с имени подключения (openrouter/free,
 // nvidia/...:free) — такую запись нельзя читать как публичный "conn/model".
 function isBareModelId(e) {
@@ -203,6 +211,9 @@ function renderChain() {
     if (!entries.length) {
       summary.textContent = 'Цепочка пуста — работает обычный выбор по чекбоксам ниже.';
     } else {
+      const cmap = connEnabledMap();
+      const groupsById = {};
+      distinctModels().forEach(g => { groupsById[g.id.toLowerCase()] = g; });
       const parts = [];
       for (let i = 0; i < entries.length;) {
         const bare = bareIdFromEntry(entries[i]);
@@ -213,19 +224,26 @@ function renderChain() {
           if (cn) conns.push(cn);
           j++;
         }
-        parts.push(`${parts.length + 1}. ${bare}${conns.length ? ` [${conns.join(', ')}]` : ''}`);
+        const g = groupsById[bare.toLowerCase()];
+        const unknown = !g;
+        const onlyDisabled = g && !g.conns.some(c => cmap[String(c).toLowerCase()] !== false);
+        const note = unknown ? ' [нет в каталоге]' : onlyDisabled ? ' [только выключенные подключения]' : '';
+        parts.push(`${parts.length + 1}. ${bare}${conns.length ? ` [${conns.join(', ')}]` : ''}${note}`);
         i = j;
       }
       summary.textContent = `Порядок: ${parts.join('  →  ')}`;
     }
   }
   const q = chainFilter.trim().toLowerCase();
+  const cmap = connEnabledMap();
   const groups = distinctModels().filter(g => q
     ? g.id.toLowerCase().includes(q) || g.conns.some(c => c.toLowerCase().includes(q))
     : chainBlockRange(entries, g.id) !== null).slice(0, 80);
   listEl.innerHTML = groups.length ? groups.map(g => {
     const block = chainBlockRange(entries, g.id);
     const inChain = block !== null;
+    const connOn = c => cmap[String(c).toLowerCase()] !== false;
+    const hasEnabledConn = g.conns.some(connOn);
     const pos = inChain ? block.start : -1;
     let badgeNo = 0;
     if (inChain) {
@@ -236,7 +254,7 @@ function renderChain() {
     }
     let chips;
     if (!inChain) {
-      chips = g.conns.map(c => `<span class="chip">${esc(c)}</span>`).join('');
+      chips = g.conns.map(c => `<span class="chip${connOn(c) ? '' : ' off'}" title="${connOn(c) ? '' : 'Подключение выключено — модель не участвует в запросах'}">${esc(c)}</span>`).join('');
     } else {
       const blockEntries = entries.slice(block.start, block.end);
       const pinned = blockEntries.map(chainEntryConn).filter(Boolean);
@@ -244,17 +262,19 @@ function renderChain() {
       chips = g.conns.map(c => {
         const isPinned = pinned.some(p => p.toLowerCase() === c.toLowerCase());
         const cls = bareMode ? '' : (isPinned ? ' pinned' : ' off');
-        const title = bareMode ? `Закрепить эту позицию только за аккаунтом ${c}`
+        const offNote = connOn(c) ? '' : ' (подключение выключено)';
+        const title = (bareMode ? `Закрепить эту позицию только за аккаунтом ${c}`
           : isPinned ? `Убрать аккаунт ${c} из этой позиции`
-          : `Добавить аккаунт ${c} в эту позицию`;
+          : `Добавить аккаунт ${c} в эту позицию`) + offNote;
         return `<button class="chip chip-pin${cls}" data-chain-pin="${esc(g.id)}" data-chain-conn="${esc(c)}" title="${esc(title)}">${esc(c)}</button>`;
       }).join('');
     }
-    return `<div class="chain-row">
+    return `<div class="chain-row${hasEnabledConn ? '' : ' dimmed'}">
       ${inChain ? `<span class="order-badge">${badgeNo}</span>` : '<span class="order-spot"></span>'}
       <label class="check"><input type="checkbox" data-chain="${esc(g.id)}" ${inChain ? 'checked' : ''}>
         <span class="model-name">${esc(g.id)}</span></label>
       ${chips}
+      ${hasEnabledConn ? '' : '<span class="tag grey" title="Все подключения с этой моделью выключены — включите подключение, иначе модель не будет участвовать в запросах">выключено</span>'}
       <span class="tag ${g.free}">${g.free}</span>
       ${inChain ? `<button class="arrow-btn" data-chain-up="${esc(g.id)}" ${block.start === 0 ? 'disabled' : ''} title="Раньше в цепочке">↑</button>
       <button class="arrow-btn" data-chain-down="${esc(g.id)}" ${block.end >= entries.length ? 'disabled' : ''} title="Позже в цепочке">↓</button>` : ''}
@@ -484,7 +504,7 @@ function uniqueId(base) {
   return id;
 }
 
-async function finishConnection(conn, key, presetKey) {
+async function finishConnection(conn, key, presetKey, preset) {
   const cfg = clone(state.config);
   cfg.connections.push(conn);
   cfg.enabledModels = (cfg.enabledModels || []).filter(x => x.toLowerCase() !== conn.id + '::*');
@@ -495,6 +515,12 @@ async function finishConnection(conn, key, presetKey) {
     if (!p.allowed.some(g => g.connection === conn.id && g.model === '*')) p.allowed.push({ connection: conn.id, model: '*' });
   }
   cfg.modelOverrides = cfg.modelOverrides || [];
+  if (preset && preset.free && Array.isArray(preset.models)) {
+    for (const m of preset.models) {
+      if (!cfg.modelOverrides.some(o => o.connection === conn.id && o.model === m))
+        cfg.modelOverrides.push({ connection: conn.id, model: m, free: true });
+    }
+  }
   const res = await api('/admin/config', { method: 'POST', body: cfg });
   state.config = res.config;
   await api(`/admin/connections/${encodeURIComponent(conn.id)}/secret`, { method: 'POST', body: { apiKey: key } });
@@ -517,11 +543,13 @@ function openQuick(id) {
       const cid = uniqueId(p.id);
       const conn = {
         id: cid, name: cid === p.id ? p.name : `${p.name} (${cid.slice(p.id.length + 1)})`, provider: p.id, baseUrl: p.baseUrl,
-        chatPath: '/chat/completions', modelsPath: p.modelsPath || '/models', authType: p.authType,
-        headers: {}, allowedModels: p.models || [], allowDiscoveredModels: p.discover,
+        chatPath: p.chatPath || '/chat/completions', modelsPath: p.modelsPath || '/models', authType: p.authType,
+        authHeaderName: p.authHeaderName || null, wireApi: p.wireApi || 'chat',
+        systemPrefix: p.systemPrefix || null,
+        headers: p.headers || {}, allowedModels: p.models || [], allowDiscoveredModels: p.discover,
         enabled: true, priority: 100, limits: { cooldownSeconds: 60 }
       };
-      await finishConnection(conn, key, 'quick');
+      await finishConnection(conn, key, 'quick', p);
     } }
   ]);
 }
@@ -533,6 +561,7 @@ function openManual() {
       <div class="field"><span>Название</span><input id="m-name" placeholder="My provider"></div>
       <div class="field"><span>Base URL</span><input id="m-url" placeholder="https://api.example.com/v1"></div>
       <div class="field"><span>Auth</span><select id="m-auth"><option>bearer</option><option>header</option><option>query</option><option>none</option></select></div>
+      <div class="field"><span>Протокол</span><select id="m-wire"><option value="chat">Chat Completions</option><option value="responses">Responses API</option><option value="anthropic">Anthropic Messages API</option></select></div>
       <div class="field"><span>API key</span><input id="m-key" type="password"></div>
       <div class="field"><span>Заголовок (для header)</span><input id="m-header" placeholder="x-api-key"></div>
     </div>
@@ -543,9 +572,13 @@ function openManual() {
       const q = id => modal.querySelector('#' + id).value.trim();
       if (!q('m-id') || !q('m-url')) { toast('Нужны ID и Base URL', 'err'); return; }
       const cid = uniqueId(q('m-id'));
+      const wireRaw = q('m-wire');
+      const wire = wireRaw === 'responses' || wireRaw === 'anthropic' ? wireRaw : 'chat';
       const conn = {
         id: cid, name: q('m-name') || cid, provider: q('m-id'), baseUrl: q('m-url'),
-        chatPath: '/chat/completions', modelsPath: '/models', authType: q('m-auth'),
+        chatPath: wire === 'responses' ? '/responses' : wire === 'anthropic' ? '/messages' : '/chat/completions',
+        modelsPath: '/models', authType: q('m-auth'),
+        wireApi: wire,
         authHeaderName: q('m-header') || null, headers: {},
         allowedModels: q('m-models').split(',').map(x => x.trim()).filter(Boolean),
         allowDiscoveredModels: !q('m-models'), enabled: true, priority: 100, limits: { cooldownSeconds: 60 }

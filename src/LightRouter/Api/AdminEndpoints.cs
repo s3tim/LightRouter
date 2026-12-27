@@ -225,13 +225,19 @@ public static class AdminEndpoints
         if (conn.AuthType != "none" && !store.Secrets.Has(conn.SecretRef))
             return Fail("no_key", "Нет ключа", "red", "Вставьте API key этого подключения.", "No API key stored for this connection.", 400);
 
-        var payload = JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            model = model.ModelId,
-            messages = new[] { new { role = "user", content = "ping" } },
-            max_tokens = 1,
-            stream = false
-        }, JsonDefaults.Api);
+        var responsesWire = ResponsesWire.IsResponses(conn.WireApi);
+        var anthropicWire = AnthropicWire.IsAnthropic(conn.WireApi);
+        var payload = anthropicWire
+            ? JsonSerializer.SerializeToUtf8Bytes(AnthropicWire.BuildProbeRequest(model.ModelId, conn.SystemPromptPrefix), JsonDefaults.Api)
+            : responsesWire
+                ? JsonSerializer.SerializeToUtf8Bytes(ResponsesWire.BuildProbeRequest(model.ModelId), JsonDefaults.Api)
+                : JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    model = model.ModelId,
+                    messages = new[] { new { role = "user", content = "ping" } },
+                    max_tokens = 1,
+                    stream = false
+                }, JsonDefaults.Api);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
@@ -242,12 +248,65 @@ public static class AdminEndpoints
             var status = (int)response.StatusCode;
             if (response.IsSuccessStatusCode)
             {
+                if (responsesWire)
+                {
+                    var acc = new ResponsesWire.ResponsesResult();
+                    await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+                    await foreach (var evt in ResponsesWire.ReadEventsAsync(stream, 25, timeout.Token))
+                    {
+                        ResponsesWire.ApplyEvent(evt, acc);
+                        if (acc.Completed || acc.Failed) break;
+                    }
+                    if (acc.Failed || !acc.Completed)
+                        return Fail("invalid_response", "Некорректный ответ", "red",
+                            "Провайдер не завершил поток Responses API.", acc.Error ?? "Stream ended before completion.", status);
+                    var ok = OpenAiErrors.Ok();
+                    return new ProbeResult(model.Key, true, status, null, ok.Code, ok.Label, ok.Tone, ok.Hint, sw.ElapsedMilliseconds);
+                }
+
+                if (anthropicWire)
+                {
+                    var raw = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+                    var textBody = Encoding.UTF8.GetString(raw).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+                    var acc = new AnthropicWire.AnthropicResult();
+                    if (textBody.StartsWith('{'))
+                    {
+                        JsonObject? root = null;
+                        try { root = JsonNode.Parse(textBody) as JsonObject; }
+                        catch (JsonException) { }
+                        if (root is null)
+                            return Fail("invalid_response", "Некорректный ответ", "red",
+                                "Провайдер вернул некорректный JSON.", "Invalid Anthropic response.", status);
+                        if ((root["type"]?.GetValue<string>() == "error") || root["error"] is not null)
+                            return Fail("invalid_response", "Некорректный ответ", "red",
+                                "Провайдер вернул ошибку Anthropic API.",
+                                AnthropicWire.ExtractErrorFromEvent(root) ?? "Upstream error.", status);
+                        AnthropicWire.ApplyMessage(root, acc);
+                        acc.Completed = true;
+                    }
+                    else
+                    {
+                        using var ms = new MemoryStream(raw);
+                        await foreach (var evt in AnthropicWire.ReadEventsAsync(ms, 25, timeout.Token))
+                        {
+                            AnthropicWire.ApplyEvent(evt, acc);
+                            if (acc.Completed || acc.Failed) break;
+                        }
+                        if (acc.Failed || !acc.Completed)
+                            return Fail("invalid_response", "Некорректный ответ", "red",
+                                "Провайдер не завершил поток Anthropic Messages API.",
+                                acc.Error ?? "Stream ended before completion.", status);
+                    }
+                    var okAnthropic = OpenAiErrors.Ok();
+                    return new ProbeResult(model.Key, true, status, null, okAnthropic.Code, okAnthropic.Label, okAnthropic.Tone, okAnthropic.Hint, sw.ElapsedMilliseconds);
+                }
+
                 var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
                 if (!ChatDispatcher.IsChatCompletion(bytes))
                     return Fail("invalid_response", "Некорректный ответ", "red",
                         "Провайдер не вернул ответ Chat Completions.", "Invalid chat completion response.", status);
-                var ok = OpenAiErrors.Ok();
-                return new ProbeResult(model.Key, true, status, null, ok.Code, ok.Label, ok.Tone, ok.Hint, sw.ElapsedMilliseconds);
+                var okChat = OpenAiErrors.Ok();
+                return new ProbeResult(model.Key, true, status, null, okChat.Code, okChat.Label, okChat.Tone, okChat.Hint, sw.ElapsedMilliseconds);
             }
 
             var text = await response.Content.ReadAsStringAsync(timeout.Token);

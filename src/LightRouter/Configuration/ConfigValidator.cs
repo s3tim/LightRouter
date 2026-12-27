@@ -37,6 +37,10 @@ public static class ConfigValidator
             c.BaseUrl = (c.BaseUrl ?? "").Trim().TrimEnd('/');
             c.ChatPath = string.IsNullOrWhiteSpace(c.ChatPath) ? "/chat/completions" : c.ChatPath.Trim();
             c.ModelsPath = string.IsNullOrWhiteSpace(c.ModelsPath) ? "/models" : c.ModelsPath.Trim();
+            c.WireApi = string.IsNullOrWhiteSpace(c.WireApi)
+                ? "chat"
+                : c.WireApi.Trim().ToLowerInvariant();
+            c.SystemPromptPrefix = string.IsNullOrWhiteSpace(c.SystemPromptPrefix) ? null : c.SystemPromptPrefix.Trim();
             c.AuthType = string.IsNullOrWhiteSpace(c.AuthType) ? "bearer" : c.AuthType.Trim().ToLowerInvariant();
             c.AllowedModels = (c.AllowedModels ?? new()).Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             c.Priority = Math.Clamp(c.Priority, 0, 1000);
@@ -185,6 +189,8 @@ public static class ConfigValidator
                 errors.Add($"Connection '{c.Id}': plain http to a remote host is refused (API key protection). Use https or 127.0.0.1.");
             if (!new[] { "bearer", "header", "query", "none" }.Contains(c.AuthType))
                 errors.Add($"Connection '{c.Id}': AuthType must be bearer, header, query or none.");
+            if (!new[] { "chat", "responses", "anthropic" }.Contains(c.WireApi))
+                errors.Add($"Connection '{c.Id}': WireApi must be chat, responses or anthropic.");
             if (c.AuthType == "header" && string.IsNullOrWhiteSpace(c.AuthHeaderName))
                 errors.Add($"Connection '{c.Id}': AuthHeaderName is required for header auth.");
             if (c.AuthType == "query" && string.IsNullOrWhiteSpace(c.AuthQueryName))

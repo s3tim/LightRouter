@@ -178,6 +178,86 @@ public class FallbackTests
     }
 
     [Fact]
+    public async Task Streaming_EmptyDoneOnly_RetriesSameCandidateNonStreaming()
+    {
+        // Some gateways answer large tool-heavy prompts with an SSE stream containing only
+        // `data: [DONE]`, while the same request succeeds without streaming. The router must
+        // not show an empty answer; it bridges the completion back into SSE on the same model.
+        var config = TwoFreeModels();
+        var transport = new FakeTransport(call =>
+        {
+            if (call.ModelId != "m1") return Mock.Completion(call.ModelId, "fallback");
+            var streaming = call.Json?["stream"]?.GetValue<bool>() == true;
+            return streaming ? Mock.Sse() : Mock.Completion(call.ModelId, "bridged answer");
+        });
+        await using var host = await TestHost.StartAsync(config, transport);
+
+        var response = await host.ChatAsync(Request(stream: true));
+        var text = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("a/m1", response.Headers.GetValues("x-lightrouter-model").Single());
+        Assert.Contains("bridged answer", text);
+        Assert.Contains("[DONE]", text);
+        Assert.Equal(2, transport.CallCount);
+        Assert.Equal("m1", transport.Calls[0].ModelId);
+        Assert.Equal("m1", transport.Calls[1].ModelId);
+        Assert.True(transport.Calls[0].Json!["stream"]!.GetValue<bool>());
+        Assert.False(transport.Calls[1].Json!["stream"]!.GetValue<bool>());
+        Assert.False(host.Router.Runtime.IsCooling("a", "a::m1", out _, out _));
+    }
+
+    [Fact]
+    public async Task Streaming_EmptyDoneOnly_BridgesToolCallsIntoChunks()
+    {
+        var config = TwoFreeModels();
+        var transport = new FakeTransport(call =>
+        {
+            if (call.ModelId != "m1") return Mock.Completion(call.ModelId, "fallback");
+            var streaming = call.Json?["stream"]?.GetValue<bool>() == true;
+            return streaming ? Mock.Sse() : Mock.ToolCall(call.ModelId, "read_file");
+        });
+        await using var host = await TestHost.StartAsync(config, transport);
+
+        var response = await host.ChatAsync(Request(stream: true));
+        var text = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"tool_calls\"", text);
+        Assert.Contains("read_file", text);
+        Assert.Contains("Moscow", text);
+        Assert.Contains("tool_calls", text);
+        Assert.Contains("[DONE]", text);
+        Assert.Equal(2, transport.CallCount);
+    }
+
+    [Fact]
+    public async Task Streaming_EmptyDoneOnly_NonStreamFailureFallsBack()
+    {
+        var config = TwoFreeModels();
+        var transport = new FakeTransport(call =>
+        {
+            if (call.ModelId != "m1")
+                return Mock.Sse("{\"choices\":[{\"delta\":{\"content\":\"second\"}}]}");
+            var streaming = call.Json?["stream"]?.GetValue<bool>() == true;
+            return streaming ? Mock.Sse() : Mock.Error(503, "down");
+        });
+        await using var host = await TestHost.StartAsync(config, transport);
+
+        var response = await host.ChatAsync(Request(stream: true));
+        var text = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("b/m2", response.Headers.GetValues("x-lightrouter-model").Single());
+        Assert.Contains("second", text);
+        Assert.Equal(3, transport.CallCount);
+        Assert.Equal(("a", "m1"), (transport.Calls[0].Connection.Id, transport.Calls[0].ModelId));
+        Assert.Equal(("a", "m1"), (transport.Calls[1].Connection.Id, transport.Calls[1].ModelId));
+        Assert.Equal(("b", "m2"), (transport.Calls[2].Connection.Id, transport.Calls[2].ModelId));
+        Assert.True(host.Router.Runtime.IsCooling("a", "a::m1", out _, out _));
+    }
+
+    [Fact]
     public async Task AccountWideFreeLimit_SkipsRestOfDeadAccountWithinSameRequest()
     {
         // Chain: "shared" on all accounts, then "second" on all accounts.
@@ -370,6 +450,68 @@ public class FallbackTests
         Assert.DoesNotContain("provider exploded", message);
         Assert.DoesNotContain("Free usage limit reached", message);
         Assert.Equal(2, transport.CallCount);
+    }
+
+    [Fact]
+    public async Task TimeoutOnOneModel_CoolsOnlyThatModelAndTriesSiblingOnSameAccount()
+    {
+        // A slow/hung model must not put its whole connection on cooldown: the sibling
+        // model on the same account still has to be attempted in this very request.
+        var config = B.Config(Modes.ZeroCost, B.Conn("acc1", "slow", "fast"))
+            .Model("acc1", "slow", free: true, priority: 900)
+            .Model("acc1", "fast", free: true, priority: 800);
+        config.FallbackChain = new List<string> { "slow", "fast" };
+        config.Routing.RequestTimeoutSeconds = 1;
+
+        var transport = new FakeTransport(async (call, ct) =>
+        {
+            if (call.ModelId == "slow")
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                return Mock.Completion(call.ModelId);
+            }
+            return Mock.Completion(call.ModelId);
+        });
+        await using var host = await TestHost.StartAsync(config, transport);
+
+        var response = await host.ChatAsync(Request());
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("acc1/fast", response.Headers.GetValues("x-lightrouter-model").Single());
+        Assert.Equal(2, transport.CallCount);
+        Assert.Equal(("acc1", "slow"), (transport.Calls[0].Connection.Id, transport.Calls[0].ModelId));
+        Assert.Equal(("acc1", "fast"), (transport.Calls[1].Connection.Id, transport.Calls[1].ModelId));
+        Assert.True(host.Router.Runtime.IsCooling("acc1", "acc1::slow", out _, out var reason));
+        Assert.Contains("timeout", reason!);
+        Assert.False(host.Router.Runtime.IsCooling("acc1", "acc1::fast", out _, out _));
+    }
+
+    [Fact]
+    public async Task ChainAudit_ExplainsDisabledConnectionsAndMissingModels()
+    {
+        var disabled = B.Conn("off", "m2");
+        disabled.Enabled = false;
+        var config = B.Config(Modes.ZeroCost, B.Conn("a", "m1"), disabled)
+            .Model("a", "m1", free: true, priority: 300);
+        config.FallbackChain = new List<string> { "m1", "m2", "ghost" };
+        var transport = new FakeTransport(_ => Mock.Error(429, "Free usage limit reached."));
+        await using var host = await TestHost.StartAsync(config, transport);
+
+        var first = await host.ChatAsync(Request());
+        Assert.Equal(HttpStatusCode.TooManyRequests, first.StatusCode);
+
+        var second = await host.ChatAsync(Request());
+        var json = await TestHost.ReadJsonAsync(second);
+        var message = json["error"]!["message"]!.GetValue<string>();
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, second.StatusCode);
+        Assert.Contains("Chain audit", message);
+        Assert.Contains("m2", message);
+        Assert.Contains("only on disabled connections", message);
+        Assert.Contains("ghost", message);
+        Assert.Contains("not in any provider catalog", message);
+        Assert.Contains("m1 (cooling down", message);
+        Assert.Single(transport.Calls);
     }
 
     private sealed class FailingStream : Stream

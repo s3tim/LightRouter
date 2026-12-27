@@ -134,6 +134,12 @@ public sealed class ConnectionConfig
     public string BaseUrl { get; set; } = "";
     public string ChatPath { get; set; } = "/chat/completions";
     public string ModelsPath { get; set; } = "/models";
+    /// <summary>Upstream wire protocol: "chat" (OpenAI Chat Completions, default),
+    /// "responses" (OpenAI Responses API) or "anthropic" (Anthropic Messages API);
+    /// the router translates requests and SSE responses.</summary>
+    public string WireApi { get; set; } = "chat";
+    /// <summary>Optional text prepended to the Anthropic system prompt (e.g. a gateway client marker).</summary>
+    public string? SystemPromptPrefix { get; set; }
     /// <summary>bearer | header | query | none</summary>
     public string AuthType { get; set; } = "bearer";
     public string? AuthHeaderName { get; set; }

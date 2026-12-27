@@ -44,7 +44,6 @@ public sealed class HttpUpstreamTransport : IUpstreamTransport
             EnableMultipleHttp2Connections = false
         };
         _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("LightRouter/1.0");
     }
 
     public async Task<HttpResponseMessage> SendAsync(ConnectionConfig connection, HttpMethod method, string url,
@@ -61,7 +60,13 @@ public sealed class HttpUpstreamTransport : IUpstreamTransport
 
         using var request = new HttpRequestMessage(method, finalUrl);
         if (body is not null)
+        {
             request.Content = new ByteArrayContent(body);
+            // Some upstream gateways (e.g. AgentRouter) silently misroute or reject a
+            // JSON body when Content-Type is missing, reporting a misleading "token has
+            // no access to model" error. Always declare JSON explicitly.
+            request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        }
 
         if (!string.IsNullOrEmpty(key))
         {
@@ -76,6 +81,16 @@ public sealed class HttpUpstreamTransport : IUpstreamTransport
                     break;
             }
         }
+
+        // A connection-specific User-Agent (e.g. a CLI-gated gateway) must replace the
+        // router's default rather than be appended as a second value.
+        var hasUserAgent = connection.Headers.Keys.Any(k => k.Equals("User-Agent", StringComparison.OrdinalIgnoreCase));
+        if (!hasUserAgent)
+            request.Headers.TryAddWithoutValidation("User-Agent", "LightRouter/1.0");
+
+        if (AnthropicWire.IsAnthropic(connection.WireApi) &&
+            !connection.Headers.Keys.Any(k => k.Equals("anthropic-version", StringComparison.OrdinalIgnoreCase)))
+            request.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
 
         foreach (var (name, value) in connection.Headers)
             request.Headers.TryAddWithoutValidation(name, value);

@@ -35,6 +35,23 @@ public static partial class OpenAiErrors
         return DailyFreeQuotaMarkers.Any(m.Contains);
     }
 
+    // Per-model balance exhaustion reported by providers that maintain a separate
+    // balance per model family (e.g. OpenMinds: "Your gpt-6-astra balance is used up;
+    // using gpt-6.1-sol adds to it."). Such an error must cool only that model, not
+    // the whole connection, otherwise the still-working sibling model is skipped.
+    private static readonly string[] ModelBalanceMarkers =
+    {
+        "balance is used up",
+        "model balance is exhausted",
+        "balance for this model"
+    };
+
+    public static bool IsModelBalanceExhausted(string? message)
+    {
+        var m = (message ?? "").ToLowerInvariant();
+        return ModelBalanceMarkers.Any(m.Contains);
+    }
+
     public static string TypeForStatus(int status) => status switch
     {
         400 => "invalid_request_error",
@@ -86,8 +103,9 @@ public static partial class OpenAiErrors
             return new("region_blocked", "Регион закрыт", "violet", "Модель недоступна в вашем регионе — нужен VPN другой страны или другая модель.");
         if (Has("context length", "context_length", "maximum context", "too many tokens", "prompt is too long"))
             return new("context_too_long", "Слишком длинно", "amber", "Запрос не влезает в контекст модели — сократите историю или выберите модель с большим окном.");
-        if (status == 402 || Has("insufficient balance", "balance is empty", "insufficient quota", "insufficient funds",
-                "payment required", "no credits", "out of credits", "billing", "billed from your balance", "пополните баланс"))
+        if (status == 402 || Has("insufficient balance", "balance is empty", "balance is used up", "insufficient quota",
+                "insufficient funds", "payment required", "no credits", "out of credits", "billing",
+                "billed from your balance", "пополните баланс"))
             return new("no_money", "Нет денег", "red", "На аккаунте пусто — пополните баланс или отключите эту модель.");
         if (Has("free usage limit", "free limit", "usage limit reached", "limit reached", "quota exceeded", "quota exhausted") ||
             IsDailyFreeQuota(message))

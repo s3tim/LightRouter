@@ -228,6 +228,7 @@ public sealed class RoutingEngine
 
         if (gathered.Count == 0)
         {
+            var chainAudit = explicitModel is null ? BuildChainAudit(config, exclusions) : "";
             if (!costBlocked && coolingReasons.Count > 0)
             {
                 // Every otherwise-eligible model is on cooldown (typically an account
@@ -239,12 +240,12 @@ public sealed class RoutingEngine
                 var info = OpenAiErrors.Classify(httpStatus, dominantReason);
                 plan.ErrorCode = info.Code == "unknown" ? "cooling_down" : info.Code;
                 plan.ErrorStatus = httpStatus is 402 or 429 ? httpStatus : 503;
-                plan.ErrorMessage = OpenAiErrors.RouterAllCoolingText(info, coolingReasons.Count, coolingConnections.Count);
+                plan.ErrorMessage = OpenAiErrors.RouterAllCoolingText(info, coolingReasons.Count, coolingConnections.Count) + chainAudit;
                 return plan;
             }
             plan.ErrorCode = costBlocked ? "cost_firewall" : "no_eligible_model";
             plan.ErrorStatus = costBlocked ? 402 : 404;
-            plan.ErrorMessage = BuildEmptyMessage(profile, mode, req, exclusions, costBlocked);
+            plan.ErrorMessage = BuildEmptyMessage(profile, mode, req, exclusions, costBlocked, config.FallbackChain.Count > 0 && explicitModel is null) + chainAudit;
             return plan;
         }
 
@@ -265,7 +266,8 @@ public sealed class RoutingEngine
                 plan.ErrorStatus = 404;
                 plan.ErrorMessage =
                     $"None of the models in your fallback chain ({string.Join(", ", config.FallbackChain.Take(6))}) " +
-                    "is currently eligible (unavailable on all accounts, cooling down, or blocked by the cost firewall).";
+                    "is currently eligible (unavailable on all accounts, cooling down, or blocked by the cost firewall)." +
+                    BuildChainAudit(config, exclusions);
                 return plan;
             }
             plan.ChainActive = true;
@@ -285,19 +287,92 @@ public sealed class RoutingEngine
     {
         for (int i = 0; i < config.FallbackChain.Count; i++)
         {
-            var entry = config.FallbackChain[i].Trim();
-            if (entry.Contains("::", StringComparison.Ordinal))
-            {
-                if (string.Equals(entry, model.Key, StringComparison.OrdinalIgnoreCase)) return i;
-            }
-            else if (string.Equals(entry, model.ModelId, StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(entry, model.PublicId, StringComparison.OrdinalIgnoreCase))
-            {
-                return i;
-            }
+            if (ChainEntryMatches(config.FallbackChain[i], model)) return i;
         }
         return -1;
     }
+
+    private static bool ChainEntryMatches(string? rawEntry, ModelDescriptor model)
+    {
+        var entry = (rawEntry ?? "").Trim();
+        if (entry.Length == 0) return false;
+        if (entry.Contains("::", StringComparison.Ordinal))
+            return string.Equals(entry, model.Key, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(entry, model.ModelId, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(entry, model.PublicId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Compact per-entry explanation appended to "no eligible model" errors in
+    /// chain mode, so an API caller can see why a selected chain of many models is
+    /// actually empty: entries not present on any enabled connection, or the concrete
+    /// exclusion reason of entries that exist on enabled accounts.</summary>
+    private string BuildChainAudit(RouterConfig config, List<string> exclusions)
+    {
+        if (config.FallbackChain.Count == 0) return "";
+        var connections = config.Connections.ToDictionary(c => c.Id, StringComparer.OrdinalIgnoreCase);
+        var missing = new List<string>();
+        var disabledConn = new List<string>();
+        var disabledModel = new List<string>();
+        var blocked = new List<string>();
+
+        foreach (var raw in config.FallbackChain)
+        {
+            var entry = (raw ?? "").Trim();
+            if (entry.Length == 0) continue;
+            var matches = _registry.All.Where(m => ChainEntryMatches(entry, m)).ToList();
+            if (matches.Count == 0)
+            {
+                missing.Add(entry);
+                continue;
+            }
+            var onEnabled = matches.Where(m =>
+                m.Enabled && connections.TryGetValue(m.ConnectionId, out var c) && c.Enabled).ToList();
+            if (onEnabled.Count == 0)
+            {
+                if (matches.Any(m => m.Enabled && connections.TryGetValue(m.ConnectionId, out var c) && !c.Enabled))
+                    disabledConn.Add(entry);
+                else
+                    disabledModel.Add(entry);
+                continue;
+            }
+            // The model passed the static pool checks, so its only possible blocker is a
+            // hard runtime filter (cooldown, cost firewall, capability or capacity). Use
+            // the recorded exclusion reason, stripped of raw provider details.
+            var reasons = new List<string>();
+            foreach (var m in onEnabled)
+            {
+                var prefix = m.PublicId + ": ";
+                var exclusion = exclusions.FirstOrDefault(e => e.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+                string reason;
+                if (exclusion is not null)
+                    reason = StripProviderDetail(exclusion[prefix.Length..].Trim());
+                else if (_runtime.IsCooling(m.ConnectionId, m.Key, out var remaining, out _))
+                    reason = $"cooling down {Math.Ceiling(remaining.TotalSeconds):0}s";
+                else
+                    reason = "currently unavailable";
+                if (reason.Length > 0 && !reasons.Contains(reason, StringComparer.OrdinalIgnoreCase)) reasons.Add(reason);
+            }
+            blocked.Add(reasons.Count == 0
+                ? entry
+                : $"{entry} ({string.Join(", ", reasons.Take(2))}{(reasons.Count > 2 ? ", …" : "")})");
+        }
+
+        var parts = new List<string>();
+        if (disabledConn.Count > 0)
+            parts.Add("only on disabled connections: " + JoinLimited(disabledConn, 8));
+        if (disabledModel.Count > 0)
+            parts.Add("disabled model override: " + JoinLimited(disabledModel, 8));
+        if (missing.Count > 0)
+            parts.Add("not in any provider catalog: " + JoinLimited(missing, 8));
+        if (blocked.Count > 0)
+            parts.Add("temporarily unavailable: " + JoinLimited(blocked, 5));
+        if (parts.Count == 0) return "";
+        var audit = " Chain audit: " + string.Join("; ", parts) + ".";
+        return audit.Length <= 320 ? audit : audit[..317] + "…";
+    }
+
+    private static string JoinLimited(List<string> items, int max) =>
+        string.Join(", ", items.Take(max)) + (items.Count > max ? $", … (+{items.Count - max})" : "");
 
     private void Score(List<Candidate> candidates, WeightsConfig weights, ChatRequirements req)
     {
@@ -406,11 +481,13 @@ public sealed class RoutingEngine
     }
 
     private static string BuildEmptyMessage(ProfileConfig profile, string mode, ChatRequirements req,
-        List<string> exclusions, bool costBlocked)
+        List<string> exclusions, bool costBlocked, bool chainActive)
     {
-        var head = costBlocked
-            ? $"No model allowed by profile '{profile.Id}' passed the cost firewall in {mode} mode."
-            : $"No eligible model in profile '{profile.Id}' for a {TaskClassifier.Tag(req.Category)} request in {mode} mode.";
+        var head = chainActive
+            ? $"No eligible model in the fallback chain for a {TaskClassifier.Tag(req.Category)} request in {mode} mode."
+            : costBlocked
+                ? $"No model allowed by profile '{profile.Id}' passed the cost firewall in {mode} mode."
+                : $"No eligible model in profile '{profile.Id}' for a {TaskClassifier.Tag(req.Category)} request in {mode} mode.";
         if (exclusions.Count == 0)
             return head + " The profile pool is empty; add connection/model grants in the Routing panel.";
         // Exclusion reasons can embed raw provider cooldown text in parentheses; the
